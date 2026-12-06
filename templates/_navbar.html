@@ -1,0 +1,58 @@
+{# The site's top bar, shared by every page except log in / sign up.
+   `active` names the current page: "analyze", "draw", "gallery", "board" or
+   "account" (anything else highlights nothing). #}
+{% set active = active | default('') %}
+<nav class="navbar" id="navbar">
+  <div class="navbar-inner">
+    <a href="{{ url_for('index') }}" class="navbar-brand">AURA</a>
+
+    <button class="navbar-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navbar-menu">
+      <span></span>
+      <span></span>
+      <span></span>
+    </button>
+
+    <div class="navbar-menu" id="navbar-menu">
+      <ul class="navbar-links">
+        {% if g.user %}
+          <li><a href="{{ url_for('analyze') }}"{% if active == 'analyze' %} class="is-active" aria-current="page"{% endif %}>Analyze</a></li>
+          <li><a href="{{ url_for('draw') }}"{% if active == 'draw' %} class="is-active" aria-current="page"{% endif %}>Draw</a></li>
+          <li><a href="{{ url_for('gallery') }}"{% if active == 'gallery' %} class="is-active" aria-current="page"{% endif %}>Gallery</a></li>
+          <li><a href="{{ url_for('board') }}"{% if active == 'board' %} class="is-active" aria-current="page"{% endif %}>My Board</a></li>
+        {% else %}
+          <li><a href="{{ url_for('index') }}#how-it-works">How It Works</a></li>
+          <li><a href="{{ url_for('gallery') }}"{% if active == 'gallery' %} class="is-active" aria-current="page"{% endif %}>Gallery</a></li>
+        {% endif %}
+      </ul>
+
+      {% if g.user %}
+        {% set name = g.user.display_name %}
+        <div class="nav-account">
+          <button class="nav-account-btn{% if active == 'account' %} is-active{% endif %}" type="button"
+                  aria-expanded="false" aria-controls="nav-account-panel" aria-label="Account menu for {{ name }}">
+            <span class="nav-avatar" aria-hidden="true">{{ name[:1] | upper }}</span>
+            <span class="nav-account-name">{{ name }}</span>
+            <svg class="nav-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="nav-account-panel" id="nav-account-panel">
+            <p class="nav-account-label">Signed in as <strong>{{ name }}</strong></p>
+            <a href="{{ url_for('account') }}"{% if active == 'account' %} aria-current="page"{% endif %}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.75" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.75 13.5c.6-2.4 2.7-3.75 5.25-3.75s4.65 1.35 5.25 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              Account
+            </a>
+            <a href="{{ url_for('logout') }}" class="nav-logout">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 2.75H4a1.25 1.25 0 0 0-1.25 1.25v8A1.25 1.25 0 0 0 4 13.25h2.5M10.5 11l3-3-3-3M13.25 8H6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Log out
+            </a>
+          </div>
+        </div>
+      {% else %}
+        <div class="nav-auth">
+          <a href="{{ url_for('login') }}" class="nav-login">Log in</a>
+          <a href="{{ url_for('signup') }}" class="navbar-cta">Sign up</a>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</nav>
+<script src="{{ url_for('static', filename='js/navbar.js') }}" defer></script>

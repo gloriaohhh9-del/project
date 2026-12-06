@@ -69,60 +69,7 @@
     elements.forEach((el) => observer.observe(el));
   }
 
-  function initNavbar() {
-    const navbar = document.getElementById('navbar');
-    const toggle = document.querySelector('.navbar-toggle');
-    const menu = document.getElementById('navbar-menu');
-    if (!navbar || !toggle || !menu) return;
-
-    const links = menu.querySelectorAll('a[href^="#"]');
-    const sections = document.querySelectorAll('main section[id]');
-
-    function closeMenu() {
-      toggle.classList.remove('is-open');
-      menu.classList.remove('is-open');
-      toggle.setAttribute('aria-expanded', 'false');
-    }
-
-    toggle.addEventListener('click', () => {
-      const isOpen = menu.classList.toggle('is-open');
-      toggle.classList.toggle('is-open', isOpen);
-      toggle.setAttribute('aria-expanded', String(isOpen));
-    });
-
-    links.forEach((link) => {
-      link.addEventListener('click', () => {
-        closeMenu();
-      });
-    });
-
-    window.addEventListener('scroll', () => {
-      navbar.classList.toggle('is-scrolled', window.scrollY > 20);
-    }, { passive: true });
-
-    const sectionObserver = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            const id = entry.target.getAttribute('id');
-            links.forEach((link) => {
-              link.classList.toggle('is-active', link.getAttribute('href') === '#' + id);
-            });
-          }
-        });
-      },
-      {
-        rootMargin: '-40% 0px -50% 0px',
-        threshold: 0,
-      }
-    );
-
-    sections.forEach((section) => sectionObserver.observe(section));
-  }
-
   document.addEventListener('DOMContentLoaded', () => {
-    initNavbar();
-
     if (prefersReducedMotion) {
       return;
     }

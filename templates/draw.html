@@ -8,17 +8,7 @@
 </head>
 <body class="auth-page">
 
-  <nav class="navbar" id="navbar">
-    <div class="navbar-inner">
-      <div class="navbar-left">
-        <a href="{{ url_for('index') }}" class="navbar-brand">AURA</a>
-        <a href="{{ url_for('draw') }}" class="navbar-draw-btn is-active">✏️ Draw</a>
-        <a href="{{ url_for('analyze') }}" class="navbar-analyze-btn">🎧 Analyze</a>
-      </div>
-
-      {% with active = '' %}{% include "_nav_menu.html" %}{% endwith %}
-    </div>
-  </nav>
+  {% with active = "draw" %}{% include "_navbar.html" %}{% endwith %}
 
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% if messages %}

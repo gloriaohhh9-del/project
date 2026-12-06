@@ -8,19 +8,7 @@
 </head>
 <body class="auth-page">
 
-  <nav class="navbar" id="navbar">
-    <div class="navbar-inner">
-      <div class="navbar-left">
-        <a href="{{ url_for('index') }}" class="navbar-brand">AURA</a>
-        {% if g.user %}
-          <a href="{{ url_for('draw') }}" class="navbar-draw-btn">✏️ Draw</a>
-          <a href="{{ url_for('analyze') }}" class="navbar-analyze-btn">🎧 Analyze</a>
-        {% endif %}
-      </div>
-
-      {% with active = 'gallery' %}{% include "_nav_menu.html" %}{% endwith %}
-    </div>
-  </nav>
+  {% with active = "gallery" %}{% include "_navbar.html" %}{% endwith %}
 
   <main class="board-main">
     <header class="board-header">
