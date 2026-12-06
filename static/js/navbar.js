@@ -1,5 +1,5 @@
-// The top bar: the ☰ menu on narrow screens, the account menu, and the
-// darker bar once the page has scrolled.
+// The top bar: the ☰ menu on narrow screens, the dropdowns (☰ Explore and
+// the account menu), and the darker bar once the page has scrolled.
 (function () {
   const navbar = document.getElementById("navbar");
   if (!navbar || navbar.dataset.ready) return;
@@ -7,8 +7,7 @@
 
   const toggle = navbar.querySelector(".navbar-toggle");
   const menu = document.getElementById("navbar-menu");
-  const accountBtn = navbar.querySelector(".nav-account-btn");
-  const account = navbar.querySelector(".nav-account");
+  const dropdowns = [...navbar.querySelectorAll(".nav-dropdown")];
 
   function setMenu(open) {
     if (!toggle || !menu) return;
@@ -18,27 +17,42 @@
     toggle.setAttribute("aria-label", open ? "Close menu" : "Open menu");
   }
 
-  function setAccount(open) {
-    if (!accountBtn) return;
-    account.classList.toggle("is-open", open);
-    accountBtn.setAttribute("aria-expanded", String(open));
+  function setDropdown(dropdown, open) {
+    dropdown.classList.toggle("is-open", open);
+    dropdown.querySelector(".nav-dropdown-btn").setAttribute("aria-expanded", String(open));
   }
 
-  if (toggle) toggle.addEventListener("click", () => setMenu(!menu.classList.contains("is-open")));
-  if (accountBtn) accountBtn.addEventListener("click", () => setAccount(!account.classList.contains("is-open")));
+  if (toggle && menu) {
+    toggle.addEventListener("click", () => setMenu(!menu.classList.contains("is-open")));
+  }
 
-  // Clicking a link (e.g. "How It Works" on the home page) closes the menu.
-  if (menu) menu.addEventListener("click", (e) => e.target.closest("a") && setMenu(false));
+  // Opening one dropdown closes the other.
+  dropdowns.forEach((dropdown) => {
+    dropdown.querySelector(".nav-dropdown-btn").addEventListener("click", () => {
+      const open = !dropdown.classList.contains("is-open");
+      dropdowns.forEach((d) => setDropdown(d, d === dropdown && open));
+    });
+  });
+
+  // Following a link (e.g. a section of the home page) closes everything.
+  if (menu) {
+    menu.addEventListener("click", (e) => {
+      if (!e.target.closest("a")) return;
+      setMenu(false);
+      dropdowns.forEach((d) => setDropdown(d, false));
+    });
+  }
 
   document.addEventListener("click", (e) => {
-    if (account && !account.contains(e.target)) setAccount(false);
+    dropdowns.forEach((d) => !d.contains(e.target) && setDropdown(d, false));
     if (menu && !navbar.contains(e.target)) setMenu(false);
   });
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    if (account && account.classList.contains("is-open")) {
-      setAccount(false);
-      accountBtn.focus();
+    const open = dropdowns.find((d) => d.classList.contains("is-open"));
+    if (open) {
+      setDropdown(open, false);
+      open.querySelector(".nav-dropdown-btn").focus();
     }
     setMenu(false);
   });
