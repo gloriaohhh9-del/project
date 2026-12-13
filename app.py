@@ -23,7 +23,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import store
 from art_generator import generate_svg
 from audio_analysis import analyze_audio
-from sheet_music import IMAGE_EXTENSIONS, SHEET_MODEL, SheetMusicError, describe_sheet, prepare_sheet, read_sheet
+from sheet_music import SHEET_MODEL, SheetMusicError, describe_sheet, prepare_sheet, read_sheet
 from video_generator import generate_video, parse_music
 
 load_dotenv()
@@ -60,8 +60,8 @@ FIREBASE_WEB_API_KEY = os.environ.get("FIREBASE_WEB_API_KEY", "").strip()
 MAX_NICKNAME_CHARS = 40
 
 # The Analyze page takes one piece of music, as a recording or as sheet music.
+# Videos are fine too: the browser extracts their sound and uploads a .wav.
 ALLOWED_AUDIO_EXTENSIONS = {"mp3", "wav"}
-ALLOWED_SHEET_EXTENSIONS = {"pdf"} | IMAGE_EXTENSIONS
 
 # OpenAI models. Sunburst is the quality-first image model; IMAGE_QUALITY
 # trades speed and cost for detail (low, medium, high, xhigh, max) and can be
@@ -854,31 +854,34 @@ def _read_upload():
     def fail(message):
         return None, description, None, message
 
-    files = [f for f in request.files.getlist("music_file") if f and f.filename]
-    if not files:
-        return fail("Please choose a music file.")
-    extensions = {_extension(f.filename) for f in files}
-    if not extensions <= ALLOWED_AUDIO_EXTENSIONS | ALLOWED_SHEET_EXTENSIONS:
-        return fail("Please use a recording (.mp3 or .wav) or sheet music (PDF, .png, .jpg, or .webp).")
+    recordings = [f for f in request.files.getlist("music_file") if f and f.filename]
+    pages = [f for f in request.files.getlist("sheet_music") if f and f.filename]
+    if recordings and pages:
+        return fail("Please choose either a recording or sheet music, not both.")
 
-    if extensions <= ALLOWED_SHEET_EXTENSIONS:
+    if pages:
         try:
-            parts = prepare_sheet(files)
+            parts = prepare_sheet(pages)
         except SheetMusicError as exc:
             return fail(str(exc))
         # Photos are named things like IMG_2041, which isn't a song title.
-        song = _song_info(b"", files[0].filename) if extensions == {"pdf"} else None
+        is_pdf = _extension(pages[0].filename) == "pdf"
+        song = _song_info(b"", pages[0].filename) if is_pdf else None
         return {"sheet": parts}, description, song, None
 
-    if extensions & ALLOWED_SHEET_EXTENSIONS:
-        return fail("Please choose either a recording or sheet music, not both.")
-    if len(files) > 1:
+    if not recordings:
+        return fail("Please choose a recording or sheet music.")
+    if len(recordings) > 1:
         return fail("Please choose one recording at a time.")
-    audio_bytes = files[0].read(MAX_AUDIO_BYTES + 1)
+    file = recordings[0]
+    audio_format = _extension(file.filename)
+    if audio_format not in ALLOWED_AUDIO_EXTENSIONS:
+        return fail("That recording can't be used here. Please upload an .mp3 or .wav.")
+    audio_bytes = file.read(MAX_AUDIO_BYTES + 1)
     if len(audio_bytes) > MAX_AUDIO_BYTES:
         return fail("That audio file is too large. Please keep it under 15 MB.")
-    song = _song_info(audio_bytes, files[0].filename)
-    return {"audio": audio_bytes, "format": extensions.pop()}, description, song, None
+    song = _song_info(audio_bytes, file.filename)
+    return {"audio": audio_bytes, "format": audio_format}, description, song, None
 
 
 def _render_analyze(result=None, artwork_image=None, job_id=None, versions=None):

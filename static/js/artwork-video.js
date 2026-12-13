@@ -913,7 +913,7 @@ window.AuraVideo = (function () {
   // The recording in the Analyze form, if that's what was chosen there.
   function analyzedSong() {
     const input = document.getElementById("music_file");
-    return [...((input && input.files) || [])].find((file) => /\.(mp3|wav)$/i.test(file.name)) || null;
+    return (input && input.files[0]) || null;
   }
 
   function chosenSong() {

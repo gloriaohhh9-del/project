@@ -25,7 +25,7 @@
     <div class="analyze-card">
       <h1>Analyze a Track</h1>
       <p class="auth-subtitle">
-        Upload a recording or sheet music. AURA listens to the sound or reads the
+        Upload a song, a video, or sheet music. AURA listens to the sound or reads the
         score, finds its mood and character, and turns it into a piece of
         generative art.
       </p>
@@ -34,21 +34,28 @@
             data-start-url="{{ url_for('analyze_start') }}"
             data-status-url="{{ url_for('analyze_status', job_id='JOB_ID') }}"
             data-result-url="{{ url_for('analyze', job='JOB_ID') }}">
-        <div class="form-group">
-          <label for="music_file">Music file</label>
-          <input
-            type="file"
-            id="music_file"
-            name="music_file"
-            accept=".mp3,.wav,.pdf,.png,.jpg,.jpeg,.webp,audio/mpeg,audio/wav,application/pdf,image/png,image/jpeg,image/webp"
-            aria-describedby="music-file-hint"
-            multiple
-            required
-          >
-          <span class="form-hint" id="music-file-hint" aria-live="polite">
-            Use whichever you have: a recording (.mp3 or .wav), or sheet music (a PDF, or up to 8 photos of the pages).
-          </span>
-        </div>
+        <fieldset class="music-choice">
+          <legend>Your music <span class="optional">(choose one)</span></legend>
+          <div class="music-boxes">
+            <div class="music-box" data-kind="recording">
+              <input type="file" id="music_file" name="music_file"
+                     accept=".mp3,.wav,.mp4,.mov,.m4v,.webm,audio/mpeg,audio/wav,video/mp4,video/quicktime,video/webm"
+                     aria-describedby="music-file-hint">
+              <label for="music_file"><svg class="music-box-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg> Audio or video</label>
+              <span class="music-box-hint" id="music-file-hint" aria-live="polite">MP3, WAV, MP4, MOV or WebM</span>
+              <button type="button" class="music-box-clear" hidden>Remove</button>
+            </div>
+            <div class="music-box" data-kind="sheet">
+              <input type="file" id="sheet_music" name="sheet_music" multiple
+                     accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+                     aria-describedby="sheet-music-hint">
+              <label for="sheet_music"><svg class="music-box-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2.5H6.5A1.5 1.5 0 0 0 5 4v16a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 20V7.5z"/><path d="M14 2.5v5h5"/><path d="M11 17.2v-6.4l3.6 1.5"/><circle cx="9.5" cy="17.2" r="1.5"/></svg> Sheet music</label>
+              <span class="music-box-hint" id="sheet-music-hint" aria-live="polite">A PDF, or up to 8 photos of the pages</span>
+              <button type="button" class="music-box-clear" hidden>Remove</button>
+            </div>
+          </div>
+          <p class="music-choice-error" id="music-choice-error" role="alert" hidden></p>
+        </fieldset>
 
         <div class="form-group">
           <label for="description">Describe the music <span class="optional">(optional)</span></label>
@@ -215,7 +222,7 @@
 
             <div class="form-group" id="video-file-row" hidden>
               <label for="video-song-file">{% if analysis.sheet %}Recording to use as the soundtrack{% else %}Song file{% endif %}</label>
-              <input type="file" id="video-song-file" accept=".mp3,.wav,audio/mpeg,audio/wav">
+              <input type="file" id="video-song-file" accept=".mp3,.wav,.mp4,.mov,.m4v,.webm,audio/mpeg,audio/wav,video/mp4,video/quicktime,video/webm">
             </div>
 
             <fieldset class="video-style">
@@ -323,6 +330,7 @@
   <script src="{{ url_for('static', filename='js/artwork-save.js') }}"></script>
   <script src="{{ url_for('static', filename='js/aura-visualizer.js') }}"></script>
   <script src="{{ url_for('static', filename='js/artwork-video.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/extract-audio.js') }}"></script>
   <script src="{{ url_for('static', filename='js/analyze.js') }}"></script>
 </body>
 </html>

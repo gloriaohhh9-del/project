@@ -29,32 +29,67 @@
   const output = document.getElementById("analysis-output");
   const flashes = document.getElementById("flash-container");
 
-  const fileInput = document.getElementById("music_file");
-  const fileHint = document.getElementById("music-file-hint");
-  const defaultHint = fileHint.textContent;
+  const choiceError = document.getElementById("music-choice-error");
+
+  // The two ways to add music. Choosing one clears the other.
+  const boxes = [
+    { kind: "recording", input: "music_file", allowed: /\.(mp3|wav|mp4|mov|m4v|webm)$/i, wrong: "The audio or video box takes MP3, WAV, MP4, MOV or WebM files." },
+    { kind: "sheet", input: "sheet_music", allowed: /\.(pdf|png|jpe?g|webp)$/i, wrong: "The sheet music box takes a PDF, or PNG, JPG or WebP photos." },
+  ].map((box) => {
+    const el = form.querySelector('.music-box[data-kind="' + box.kind + '"]');
+    const hint = el.querySelector(".music-box-hint");
+    return {
+      ...box, el, hint,
+      input: document.getElementById(box.input),
+      clear: el.querySelector(".music-box-clear"),
+      defaultHint: hint.textContent,
+    };
+  });
+  const [recordingBox, sheetBox] = boxes;
 
   let timer = null;
   let stages = AUDIO_STAGES;
 
-  const isAudio = (file) => /\.(mp3|wav)$/i.test(file.name);
-
-  // Says what AURA will do with the chosen file.
-  function describeChoice() {
-    const files = [...fileInput.files];
-    if (!files.length) {
-      fileHint.textContent = defaultHint;
-    } else if (files.every(isAudio)) {
-      fileHint.textContent = files.length > 1
-        ? "Please choose one recording at a time."
-        : "🎵 Recording: AURA will listen to it.";
-    } else if (files.some(isAudio)) {
-      fileHint.textContent = "Please choose either a recording or sheet music, not both.";
-    } else {
-      fileHint.textContent = "🎼 Sheet music" + (files.length > 1 ? " (" + files.length + " pages)" : "") + ": AURA will read it.";
-    }
+  function showChoiceError(message) {
+    choiceError.textContent = message;
+    choiceError.hidden = !message;
   }
-  fileInput.addEventListener("change", describeChoice);
-  describeChoice();
+
+  function refreshBox(box) {
+    const files = [...box.input.files];
+    box.el.classList.toggle("is-chosen", files.length > 0);
+    box.clear.hidden = !files.length;
+    box.hint.textContent = !files.length
+      ? box.defaultHint
+      : files.length === 1 ? files[0].name : files.length + " pages chosen";
+  }
+
+  function clearBox(box) {
+    box.input.value = "";
+    refreshBox(box);
+  }
+
+  boxes.forEach((box) => {
+    box.input.addEventListener("change", () => {
+      const files = [...box.input.files];
+      showChoiceError("");
+      // Dropped files skip the file picker's type filter.
+      if (files.some((file) => !box.allowed.test(file.name))) {
+        box.input.value = "";
+        showChoiceError(box.wrong);
+      } else if (files.length) {
+        boxes.forEach((other) => other !== box && clearBox(other));
+      }
+      refreshBox(box);
+    });
+    box.clear.addEventListener("click", () => {
+      clearBox(box);
+      box.input.focus();
+    });
+    ["dragenter", "dragover"].forEach((type) => box.input.addEventListener(type, () => box.el.classList.add("is-dragging")));
+    ["dragleave", "drop"].forEach((type) => box.input.addEventListener(type, () => box.el.classList.remove("is-dragging")));
+    refreshBox(box); // the browser may restore a choice after a reload
+  });
 
   function queuedText(ahead) {
     // ahead: tracks in line before this one (the first is being measured).
@@ -172,7 +207,15 @@
     event.preventDefault();
     if (!form.reportValidity()) return;
 
-    stages = [...fileInput.files].some(isAudio) ? AUDIO_STAGES : SHEET_STAGES;
+    const recording = recordingBox.input.files[0];
+    if (!recording && !sheetBox.input.files.length) {
+      showChoiceError("Add a recording or sheet music first.");
+      recordingBox.input.focus();
+      return;
+    }
+    showChoiceError("");
+
+    stages = recording ? AUDIO_STAGES : SHEET_STAGES;
     submitBtn.disabled = true;
     output.innerHTML = "";
     flashes.innerHTML = "";
@@ -185,7 +228,14 @@
     setStage("upload");
 
     try {
-      const jobId = await upload(new FormData(form));
+      const data = new FormData(form);
+      if (recording) {
+        if (window.AuraAudio.isVideo(recording)) statusEl.textContent = "Getting the sound from your video…";
+        const audio = await window.AuraAudio.forUpload(recording);
+        data.set("music_file", audio, audio.name);
+        setStage("upload");
+      }
+      const jobId = await upload(data);
       uploadPercent.textContent = "";
       setStage(stages === AUDIO_STAGES ? "queued" : "reading");
       await poll(jobId);
