@@ -70,8 +70,8 @@
   function describeOutput() {
     outputHint.hidden = !wantsVideo();
     outputHint.textContent = sheetBox.input.files.length
-      ? "Videos need sound, so you'll add a recording once the artwork is ready."
-      : "Starts by itself once the artwork is ready. It plays your song through once while recording, so keep this tab open.";
+      ? "Gemini Omni animates the finished artwork and adds music inspired by your score. Keep this tab open; it takes a few minutes."
+      : "Gemini Omni animates the finished artwork to the liveliest 10 seconds of your song. Keep this tab open; it takes a few minutes.";
     submitBtn.textContent = wantsVideo() ? "Analyze & Create Video" : "Analyze & Create Image";
   }
 
@@ -226,9 +226,9 @@
     stopTimer();
     setStage("done");
     submitBtn.disabled = false;
-    const videoPanel = video && document.getElementById("artwork-video");
+    const videoPanel = video && (document.getElementById("ai-video") || document.getElementById("artwork-video"));
     if (videoPanel && window.AuraVideo) {
-      statusEl.textContent = "Artwork ready. Your video is next, below.";
+      statusEl.textContent = "Artwork ready. Your video is being made below…";
       videoPanel.scrollIntoView({ behavior: "smooth", block: "start" });
       window.AuraVideo.start();
     } else {
@@ -249,6 +249,7 @@
     showChoiceError("");
 
     const video = wantsVideo();
+    if (video && window.AuraVideo) window.AuraVideo.prepare();
     stages = recording ? AUDIO_STAGES : SHEET_STAGES;
     submitBtn.disabled = true;
     output.innerHTML = "";

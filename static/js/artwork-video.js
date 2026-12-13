@@ -738,6 +738,36 @@ window.AuraVideo = (function () {
   }
 
   let startRequested = null;
+  let startAiRequested = null;
+
+  // Browsers allow sound only after a click. Choosing Video starts with one
+  // (Analyze), so the sound is unlocked then and kept for the video later.
+  let unlockedAudio = null;
+
+  function prepare() {
+    if (unlockedAudio) return;
+    unlockedAudio = new (window.AudioContext || window.webkitAudioContext)();
+    unlockedAudio.resume().catch(() => {});
+  }
+
+  function takeAudio() {
+    const audioCtx = unlockedAudio || new (window.AudioContext || window.webkitAudioContext)();
+    unlockedAudio = null;
+    return audioCtx;
+  }
+
+  // A hidden tab can't draw, so anything recorded there would be frozen.
+  function untilVisible(onWait) {
+    if (!document.hidden) return Promise.resolve();
+    onWait();
+    return new Promise((resolve) => {
+      document.addEventListener("visibilitychange", function onShow() {
+        if (document.hidden) return;
+        document.removeEventListener("visibilitychange", onShow);
+        resolve();
+      });
+    });
+  }
 
   function init() {
     const panel = document.getElementById("artwork-video");
@@ -799,7 +829,7 @@ window.AuraVideo = (function () {
 
       let audioCtx;
       try {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        audioCtx = takeAudio();
         if (unprompted && !(await canPlay(audioCtx))) {
           audioCtx.close();
           setStatus("", "Your artwork is ready. Click Create video to start recording.");
@@ -943,7 +973,7 @@ window.AuraVideo = (function () {
 
   // --- AI video: a short Google clip, directed by the song and set to it ---
 
-  const AI_SECONDS = 8;
+  const AI_SECONDS = 10;
 
   // The recording in the Analyze form, if that's what was chosen there.
   function analyzedSong() {
@@ -1155,16 +1185,42 @@ window.AuraVideo = (function () {
       statusText.textContent = text || "";
     }
 
-    startBtn.addEventListener("click", async () => {
+    function show(blob, message) {
+      if (resultUrl) URL.revokeObjectURL(resultUrl);
+      resultUrl = URL.createObjectURL(blob);
+      player.src = resultUrl;
+      downloadLink.href = resultUrl;
+      downloadLink.download = "aura-ai-video." + (blob.type.includes("webm") ? "webm" : "mp4");
+      result.hidden = false;
+      setStatus("done", message);
+    }
+
+    // Asks Google for the clip of the version picked in the editor.
+    async function requestClip(music) {
+      const active = document.querySelector(".version-thumb.is-active");
+      const body = new FormData();
+      if (active) body.append("version", active.dataset.version);
+      if (music) body.append("music", JSON.stringify(music));
+      setStatus("busy", "Gemini Omni is making your video…");
+      const res = await fetch(box.dataset.url, { method: "POST", body, headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) throw new Error(data.error || "Couldn't make the AI video (" + res.status + ").");
+      const made = await fetch(data.url);
+      if (!made.ok) throw new Error("Couldn't load the video Google made (" + made.status + ").");
+      return made.blob();
+    }
+
+    async function startAi(unprompted) {
       // Checked before anything is sent to Google, so a video is never paid
       // for without its soundtrack.
       const file = chosenSong();
-      if (!file) {
+      const ownMusic = !file && "ownMusic" in box.dataset; // from sheet music
+      if (!file && !ownMusic) {
         document.getElementById("video-file-row").hidden = false;
-        setStatus("error", "Choose the song file above first — it becomes the video's soundtrack.");
+        setStatus("error", "Choose the song file first — it becomes the video's soundtrack.");
         return;
       }
-      if (pickMimeType() === null || !canvas.captureStream) {
+      if (!ownMusic && (pickMimeType() === null || !canvas.captureStream)) {
         setStatus("error", "This browser can't record video. Try a recent Chrome, Edge, Firefox or Safari.");
         return;
       }
@@ -1176,41 +1232,42 @@ window.AuraVideo = (function () {
       const timer = setInterval(() => {
         elapsedEl.textContent = Math.round((Date.now() - started) / 1000) + "s";
       }, 1000);
-      // Created during the click, or browsers may refuse it sound later.
-      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      // Taken during the click, or browsers may refuse it sound later.
+      const audioCtx = takeAudio();
       try {
+        if (ownMusic) {
+          show(await requestClip(null), "Your AI video is ready, with music inspired by your sheet music.");
+          return;
+        }
+        if (unprompted && !(await canPlay(audioCtx))) {
+          setStatus("", "Your artwork is ready. Click the button above to make the video.");
+          return;
+        }
+
         setStatus("busy", "Listening to your song…");
         const buffer = await audioCtx.decodeAudioData(await file.arrayBuffer());
         const features = measure(buffer);
         const excerpt = pickExcerpt(features, buffer.duration);
+        const clipUrl = URL.createObjectURL(await requestClip(describeExcerpt(features, excerpt)));
 
-        // The version picked in the editor is the first frame.
-        const active = document.querySelector(".version-thumb.is-active");
-        const body = new FormData();
-        if (active) body.append("version", active.dataset.version);
-        body.append("music", JSON.stringify(describeExcerpt(features, excerpt)));
-
-        setStatus("busy", "Google is making your video…");
-        const res = await fetch(box.dataset.url, { method: "POST", body, headers: { Accept: "application/json" } });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.url) throw new Error(data.error || "Couldn't make the AI video (" + res.status + ").");
-        const made = await fetch(data.url);
-        if (!made.ok) throw new Error("Couldn't load the video Google made (" + made.status + ").");
-        const clipUrl = URL.createObjectURL(await made.blob());
-
-        setStatus("busy", "Setting it to your song… keep this tab open and visible.");
-        stage.hidden = false;
-        const blob = await setToSong(audioCtx, buffer, features, excerpt, clipUrl, canvas);
-        URL.revokeObjectURL(clipUrl);
-        if (!(await isPlayable(blob))) throw new Error(brokenRecordingMessage(blob));
-
-        if (resultUrl) URL.revokeObjectURL(resultUrl);
-        resultUrl = URL.createObjectURL(blob);
-        player.src = resultUrl;
-        downloadLink.href = resultUrl;
-        downloadLink.download = "aura-ai-video." + (blob.type.includes("mp4") ? "mp4" : "webm");
-        result.hidden = false;
-        setStatus("done", "Your AI video is ready, set to " + formatTime(excerpt.start) + "–" + formatTime(excerpt.start + excerpt.len) + " of your song.");
+        // The clip is paid for by now, so if this browser's MP4 recorder turns
+        // out to be broken, record again as WebM rather than giving up.
+        let blob;
+        try {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            await untilVisible(() => setStatus("busy", "Your video is almost ready. Come back to this tab to finish it."));
+            setStatus("busy", "Setting it to your song… keep this tab open and visible.");
+            stage.hidden = false;
+            blob = await setToSong(audioCtx, buffer, features, excerpt, clipUrl, canvas);
+            stage.querySelectorAll("video").forEach((el) => el.remove());
+            if (await isPlayable(blob)) break;
+            const message = brokenRecordingMessage(blob);
+            if (attempt === 1) throw new Error(message);
+          }
+        } finally {
+          URL.revokeObjectURL(clipUrl);
+        }
+        show(blob, "Your AI video is ready, set to " + formatTime(excerpt.start) + "–" + formatTime(excerpt.start + excerpt.len) + " of your song.");
       } catch (err) {
         setStatus("error", err.message || "Couldn't make the AI video.");
       } finally {
@@ -1221,14 +1278,25 @@ window.AuraVideo = (function () {
         startBtn.disabled = false;
         audioCtx.close();
       }
-    });
+    }
+
+    startAiRequested = () => startAi(true);
+    startBtn.addEventListener("click", () => startAi());
   }
 
   function initAll() {
+    startRequested = startAiRequested = null;
     init();
     initAi();
   }
 
+  // Makes the video for listeners who chose Video up front: the AI clip, or
+  // the visualizer when there's no artwork image to send to Google.
+  function startChosen() {
+    const start = startAiRequested || startRequested;
+    if (start) start();
+  }
+
   initAll();
-  return { init: initAll, start: () => startRequested && startRequested() };
+  return { init: initAll, prepare, start: startChosen };
 })();

@@ -90,7 +90,7 @@
             <label class="output-option"><input type="radio" name="output" value="image" checked>
               <span><strong>Image</strong> A still artwork</span></label>
             <label class="output-option"><input type="radio" name="output" value="video">
-              <span><strong>Video</strong> The artwork, moving to your song</span></label>
+              <span><strong>Video</strong> A 10-second clip of the artwork in motion</span></label>
           </div>
           <p class="form-hint output-hint" id="output-hint" aria-live="polite" hidden></p>
         </fieldset>
@@ -243,7 +243,7 @@
             <details class="make-video">
               <summary>Turn this artwork into a video</summary>
           {% endif %}
-          <section class="artwork-video" id="artwork-video">
+          <section class="artwork-video{% if output == 'video' %} is-ai-first{% endif %}" id="artwork-video">
             <div class="editor-header">
               <h2>Music video</h2>
             </div>
@@ -288,17 +288,23 @@
             </div>
 
             {% if job_id and artwork_image %}
-              <div class="ai-video" id="ai-video" data-url="{{ url_for('analyze_ai_video', job_id=job_id) }}">
+              <div class="ai-video" id="ai-video"{% if analysis.sheet %} data-own-music{% endif %} data-url="{{ url_for('analyze_ai_video', job_id=job_id) }}">
                 <div class="editor-header">
-                  <h2>AI video <span class="optional">(8 seconds)</span></h2>
+                  <h2>AI video <span class="optional">(10 seconds)</span></h2>
                 </div>
                 <p class="editor-hint">
-                  Google's Gemini Omni Flash animates the artwork shown above, directed by the most
-                  energetic 8 seconds of your song, which then becomes the video's only sound. 720p.
-                  Costs about $0.80 per video and takes a minute or two.
+                  {% if analysis.sheet %}
+                    Google's Gemini Omni animates the artwork shown above and makes music inspired by your
+                    sheet music (it isn't a performance of the score). To use a real recording instead, choose
+                    one under "Recording to use as the soundtrack" and create the video again.
+                  {% else %}
+                    Google's Gemini Omni animates the artwork shown above, directed by the most
+                    energetic 10 seconds of your song, which then becomes the video's only sound.
+                  {% endif %}
+                  720p. Costs about $0.70 per video and takes a minute or two.
                 </p>
                 <div class="video-controls">
-                  <button type="button" class="btn-primary" id="ai-video-start">✨ Create AI video (~$0.80)</button>
+                  <button type="button" class="btn-primary" id="ai-video-start">✨ {% if output == "video" %}Create again{% else %}Create AI video{% endif %} (~$0.70)</button>
                 </div>
                 <div class="editor-status" id="ai-video-status" hidden aria-live="polite">
                   <span class="editor-status-text" id="ai-video-status-text"></span>

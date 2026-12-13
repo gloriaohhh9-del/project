@@ -24,7 +24,7 @@ import store
 from art_generator import generate_svg
 from audio_analysis import analyze_audio
 from sheet_music import SHEET_MODEL, SheetMusicError, describe_sheet, prepare_sheet, read_sheet
-from video_generator import generate_video, parse_music
+from video_generator import SHEET_MUSIC, describe_soundtrack, generate_video, parse_music
 
 load_dotenv()
 
@@ -1118,7 +1118,8 @@ def analyze_edit(job_id):
 def analyze_ai_video(job_id):
     """A short Google video clip that opens on the chosen artwork version,
     with its motion directed by the browser's measurements of the song. The
-    browser then replaces the clip's sound with the song itself. Each one
+    browser then replaces the clip's sound with the song itself. Artwork from
+    sheet music can do without a song: the clip keeps its own music. Each one
     costs money, so only one runs per artwork at a time."""
     job = _find_job(job_id)
     if job is None:
@@ -1130,7 +1131,12 @@ def analyze_ai_video(job_id):
         version = -1
     if not 0 <= version < len(versions):
         return jsonify(error="AI video needs a generated artwork image."), 400
-    music = parse_music(request.form.get("music"))
+    analysis = (job.get("result") or {}).get("analysis") or {}
+    soundtrack = ""
+    if "music" not in request.form and analysis.get("sheet"):
+        music, soundtrack = SHEET_MUSIC, describe_soundtrack(analysis["sheet"])
+    else:
+        music = parse_music(request.form.get("music"))
     if music is None:
         return jsonify(error="Couldn't read the song's timing. Please try again."), 400
 
@@ -1139,8 +1145,10 @@ def analyze_ai_video(job_id):
             return jsonify(error="An AI video is already being made for this artwork."), 409
         job["filming"] = True
     try:
-        mood = (job.get("result") or {}).get("analysis", {}).get("mood", "")
-        mp4, error = generate_video(_version_png(versions[version]), music, "" if mood == "unknown" else mood)
+        mood = analysis.get("mood", "")
+        mp4, error = generate_video(
+            _version_png(versions[version]), music, "" if mood == "unknown" else mood, soundtrack
+        )
     finally:
         with _jobs_lock:
             job["filming"] = False

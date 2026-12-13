@@ -2304,6 +2304,14 @@ footer a {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+/* Chose "Video": the AI clip leads, the full-length visualizer follows. */
+.is-ai-first .ai-video {
+  order: -1;
+  padding: 0 0 1.25rem;
+  border-top: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 .ai-video .editor-header,
 .ai-video .editor-status {
   margin: 0;

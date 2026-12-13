@@ -3,8 +3,9 @@
 Two ways in, picked by what's configured:
 
 - GEMINI_API_KEY set: Gemini Omni Flash through the Gemini API (720p, about
-  $0.10 per second, so ~$0.80 for an 8-second clip). It always makes its own
-  sound; the browser discards that and sets the clip to the listener's song.
+  $0.07 per second, so ~$0.70 for a 10-second clip). It always makes its own
+  sound: the browser replaces it with the listener's song, or keeps it when
+  the artwork came from sheet music and there's no recording.
 - Otherwise: Veo on Vertex AI, signed in as the Firestore service account
   (see below).
 
@@ -36,9 +37,10 @@ from google.oauth2 import service_account
 from PIL import Image, ImageOps
 
 DEFAULT_MODEL = "veo-3.1-lite-generate-001"
-OMNI_MODEL = "gemini-omni-1.1-flash"
+OMNI_MODEL = "gemini-omni-1.2-flash"
 OMNI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
-VIDEO_SECONDS = 8
+VIDEO_SECONDS = 10
+VEO_MAX_SECONDS = 8
 POLL_SEC = 5
 TIMEOUT_SEC = 6 * 60
 
@@ -136,6 +138,26 @@ def parse_music(raw):
     return {"seconds": seconds, "segments": segments}
 
 
+# Stands in for parse_music when there's no recording: a gentle rise and fall.
+SHEET_MUSIC = {
+    "seconds": VIDEO_SECONDS,
+    "segments": [{"energy": energy, "bass": 0.5, "treble": 0.5, "beats": 0} for energy in (0.35, 0.5, 0.65, 0.75, 0.45)],
+}
+
+
+def describe_soundtrack(sheet):
+    """Asks for music in the spirit of the sheet music (notes from
+    sheet_music.read_sheet). It's newly made music, not a performance of the
+    score."""
+    parts = [f"instrumental music for {', '.join(sheet['instruments']) or 'solo piano'}"]
+    for label, key in (("in", "key_signature"), ("in", "time_signature"), ("marked", "tempo_marking")):
+        if sheet[key]:
+            parts.append(f"{label} {sheet[key]}")
+    if sheet["expression_marks"]:
+        parts.append(f"played {', '.join(sheet['expression_marks'])}")
+    return f" Soundtrack: {', '.join(parts)}. Only music: no voices and no sound effects."
+
+
 def _timeline(music):
     """One line of direction per stretch of the music."""
     span = music["seconds"] / len(music["segments"])
@@ -160,9 +182,10 @@ def _timeline(music):
     return "\n".join(lines)
 
 
-def generate_video(png, music, mood=""):
-    """music comes from parse_music. Returns (mp4_bytes, error_message)."""
-    prompt = VIDEO_PROMPT.format(timeline=_timeline(music), mood=f" The feeling is {mood}." if mood else "")
+def generate_video(png, music, mood="", soundtrack=""):
+    """music comes from parse_music (or is SHEET_MUSIC, with a soundtrack from
+    describe_soundtrack). Returns (mp4_bytes, error_message)."""
+    prompt = VIDEO_PROMPT.format(timeline=_timeline(music), mood=f" The feeling is {mood}." if mood else "") + soundtrack
     # Read here rather than at import, after app.py has loaded .env.
     api_key = os.environ.get("GEMINI_API_KEY")
     if api_key:
@@ -219,7 +242,7 @@ def _veo_video(png, prompt, seconds):
             }
         ],
         "parameters": {
-            "durationSeconds": seconds if seconds in (4, 6, 8) else VIDEO_SECONDS,
+            "durationSeconds": seconds if seconds in (4, 6, 8) else VEO_MAX_SECONDS,
             "aspectRatio": "16:9",
             "resolution": "720p",
             "generateAudio": False,
