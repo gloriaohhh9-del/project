@@ -730,6 +730,15 @@ window.AuraVideo = (function () {
 
   // --- Panel ---
 
+  // Some browsers only allow sound right after a click, and leave resume()
+  // pending instead of failing.
+  async function canPlay(audioCtx) {
+    await Promise.race([audioCtx.resume(), new Promise((resolve) => setTimeout(resolve, 1000))]).catch(() => {});
+    return audioCtx.state === "running";
+  }
+
+  let startRequested = null;
+
   function init() {
     const panel = document.getElementById("artwork-video");
     if (!panel || panel.dataset.ready) return;
@@ -771,7 +780,7 @@ window.AuraVideo = (function () {
       session = null;
     }
 
-    async function start() {
+    async function start(unprompted) {
       const mimeType = pickMimeType();
       if (mimeType === null || !canvas.captureStream) {
         setStatus("error", "This browser can't record video. Try a recent Chrome, Edge, Firefox or Safari.");
@@ -791,6 +800,12 @@ window.AuraVideo = (function () {
       let audioCtx;
       try {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (unprompted && !(await canPlay(audioCtx))) {
+          audioCtx.close();
+          setStatus("", "Your artwork is ready. Click Create video to start recording.");
+          finish();
+          return;
+        }
         const [artwork, buffer] = await Promise.all([
           loadArtwork(),
           file.arrayBuffer().then((data) => audioCtx.decodeAudioData(data)),
@@ -894,7 +909,27 @@ window.AuraVideo = (function () {
       if (session.recorder.state !== "inactive") session.recorder.stop();
     }
 
-    startBtn.addEventListener("click", start);
+    // Starts without a click, for listeners who asked for a video up front.
+    startRequested = () => {
+      const file = chosenSong();
+      if (!file) {
+        setStatus("", "Your artwork is ready. Add a recording above for the soundtrack, then click Create video.");
+        return;
+      }
+      if (!document.hidden) {
+        start(true);
+        return;
+      }
+      // A hidden tab can't draw, so the video would come out frozen.
+      setStatus("", "Your video will start when you come back to this tab.");
+      document.addEventListener("visibilitychange", function onShow() {
+        if (document.hidden) return;
+        document.removeEventListener("visibilitychange", onShow);
+        if (panel.isConnected && !session && !startBtn.disabled) start(true);
+      });
+    };
+
+    startBtn.addEventListener("click", () => start());
     cancelBtn.addEventListener("click", cancel);
     fileInput.addEventListener("change", () => setStatus("", ""));
     document.addEventListener("visibilitychange", () => {
@@ -1195,5 +1230,5 @@ window.AuraVideo = (function () {
   }
 
   initAll();
-  return { init: initAll };
+  return { init: initAll, start: () => startRequested && startRequested() };
 })();

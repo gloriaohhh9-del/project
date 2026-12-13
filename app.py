@@ -381,6 +381,26 @@ SHEET_SYSTEM_PROMPT = (
     "paragraph, written for an image model)."
 )
 
+# The artwork moods a listener can pick: id -> (label, what it should feel
+# like). They can also write their own, which is handled as (their words, "").
+# With none picked, the music decides.
+MOODS = {
+    "calm": ("Calm", "quiet, spacious, and slow, with soft edges and gentle, muted color"),
+    "joyful": ("Joyful", "bright, warm, and buoyant, with lively, sunlit color"),
+    "dreamy": ("Dreamy", "hazy, floating, and surreal, with soft pastels that melt into each other"),
+    "romantic": ("Romantic", "tender, intimate, and glowing, with rich, warm color"),
+    "melancholic": ("Melancholic", "wistful and bittersweet, with faded, cool color and lonely space"),
+    "mysterious": ("Mysterious", "shadowy and enigmatic, with deep color and half-hidden forms"),
+    "energetic": ("Energetic", "fast, vivid, and electric, with bold contrast and restless movement"),
+    "dark": ("Dark & intense", "heavy, brooding, and dramatic, with near-black depths and stark accents"),
+}
+
+MAX_MOOD_CHARS = 100
+
+# What a listener can ask for. A video is recorded in their browser from the
+# finished image, so the server's work is the same for both.
+OUTPUTS = {"image", "video"}
+
 IMAGE_STYLE_SUFFIX = (
     " Purely abstract, non-representational art: no recognizable objects, "
     "figures, faces, animals, landscapes, or scenes, and no photorealism. "
@@ -420,7 +440,33 @@ def _parse_json_response(raw_content):
     return json.loads(raw_content)
 
 
-def _get_gpt_analysis(audio_bytes, audio_format, dsp, description=""):
+def _describe_mood(mood):
+    label, feeling = mood
+    return f"{label} -- {feeling}" if feeling else f'"{label}"'
+
+
+def _read_mood():
+    """The submitted mood as (label, feeling), or None to follow the music."""
+    choice = request.form.get("mood", "")
+    if choice == "custom":
+        words = " ".join((request.form.get("custom_mood") or "").split())[:MAX_MOOD_CHARS]
+        return (words, "") if words else None
+    return MOODS.get(choice)
+
+
+def _mood_request(mood):
+    """The listener's chosen mood as an instruction for GPT ("" for none)."""
+    if not mood:
+        return ""
+    return (
+        f"\n\nThe listener chose the artwork's mood: {_describe_mood(mood)}. Make "
+        "this the clear emotional tone of the mood phrase, color palette, and "
+        "art_prompt, even where the music suggests otherwise; let the music "
+        "decide the forms, texture, and movement within it."
+    )
+
+
+def _get_gpt_analysis(audio_bytes, audio_format, dsp, description="", mood=None):
     """Qualitative pass via GPT: mood, instruments, palette, art direction.
     Returns {} on failure so the page can still render DSP-only art rather
     than failing outright."""
@@ -431,6 +477,7 @@ def _get_gpt_analysis(audio_bytes, audio_format, dsp, description=""):
     user_text = f"Rough measurements: {_describe_dsp(dsp)}"
     if description:
         user_text += f"\n\nThe listener describes this track: {description}"
+    user_text += _mood_request(mood)
     user_text += "\n\nListen, then return the JSON object."
     try:
         completion = openai_client.chat.completions.create(
@@ -455,13 +502,14 @@ def _get_gpt_analysis(audio_bytes, audio_format, dsp, description=""):
         return {}, f"GPT mood/instrument analysis failed ({exc}); showing DSP-only art."
 
 
-def _get_sheet_art_direction(sheet, description=""):
+def _get_sheet_art_direction(sheet, description="", mood=None):
     """Mood, palette, and art direction imagined from the notes read off the
     page. Raises ValueError on failure: without audio measurements there's no
     procedural artwork to fall back on."""
     user_text = f"Notes read from the sheet music:\n{describe_sheet(sheet)}"
     if description:
         user_text += f"\n\nThe listener describes this piece: {description}"
+    user_text += _mood_request(mood)
     try:
         completion = openai_client.chat.completions.create(
             model=SHEET_MODEL,
@@ -481,23 +529,25 @@ def _get_sheet_art_direction(sheet, description=""):
         raise ValueError("Couldn't turn the sheet music into an artwork idea. Please try again.") from exc
 
 
-def _build_image_prompt(dsp, gpt, description=""):
+def _build_image_prompt(dsp, gpt, description="", mood=None):
     """GPT's art direction already folds in what the DSP measured, so it's
     passed through as-is; only the abstract-style and no-text guard is added."""
     art_prompt = (gpt.get("art_prompt") or "").strip()
     if not art_prompt:
-        mood = gpt.get("mood", "an unnamed feeling")
+        heard_mood = gpt.get("mood", "an unnamed feeling")
         art_prompt = (
-            f"An organic, flowing abstract artwork that feels like music with the mood of {mood}. "
+            f"An organic, flowing abstract artwork that feels like music with the mood of {heard_mood}. "
             f"The sound is described as: {_describe_dsp(dsp)} Translate this into "
             "texture, movement, and color rather than literal imagery."
         )
         if description:
             art_prompt += f" The listener describes the music as: {description}"
+    if mood:
+        art_prompt += f" Overall mood: {_describe_mood(mood)}."
     return f"{art_prompt}{IMAGE_STYLE_SUFFIX}"
 
 
-def _generate_artwork_image(dsp, gpt, description=""):
+def _generate_artwork_image(dsp, gpt, description="", mood=None):
     """Full image-generation pass: turns the track's analysis into a genuinely
     new piece of art per song (new composition, shapes, and colors each time)
     rather than recombining a fixed set of procedural shapes. Returns
@@ -506,7 +556,7 @@ def _generate_artwork_image(dsp, gpt, description=""):
     if openai_client is None:
         return None, "OPENAI_API_KEY is not configured on the server, so image generation was skipped."
 
-    prompt = _build_image_prompt(dsp, gpt, description)
+    prompt = _build_image_prompt(dsp, gpt, description, mood)
     try:
         response = openai_client.images.generate(
             model=IMAGE_MODEL, prompt=prompt, size="1024x1024", quality=IMAGE_QUALITY
@@ -620,7 +670,8 @@ def _warm_up_analyzer():
         print(f"audio analyzer warm-up skipped: {exc}", flush=True)
 
 
-def _run_pipeline(audio_bytes, audio_format, description="", song=None, report=lambda stage: None, ticket=None):
+def _run_pipeline(audio_bytes, audio_format, description="", song=None, report=lambda stage: None, ticket=None,
+                  mood=None):
     """DSP -> GPT listening pass -> image generation. Calls report(stage) as
     each step starts so the browser can show live progress ("queued" while
     waiting for the analyzer). Raises ValueError if the audio itself can't be
@@ -640,7 +691,7 @@ def _run_pipeline(audio_bytes, audio_format, description="", song=None, report=l
         raise ValueError(f"Audio analysis failed: {exc}") from exc
 
     report("listening")
-    gpt, gpt_warning = _get_gpt_analysis(audio_bytes, audio_format, dsp, description)
+    gpt, gpt_warning = _get_gpt_analysis(audio_bytes, audio_format, dsp, description, mood)
     del audio_bytes
     if gpt_warning:
         warnings.append(gpt_warning)
@@ -667,7 +718,7 @@ def _run_pipeline(audio_bytes, audio_format, description="", song=None, report=l
     }
 
     report("generating")
-    artwork_png, image_warning = _generate_artwork_image(dsp, gpt, description)
+    artwork_png, image_warning = _generate_artwork_image(dsp, gpt, description, mood)
     artwork_svg = None
     if artwork_png is None:
         if image_warning:
@@ -683,7 +734,7 @@ def _run_pipeline(audio_bytes, audio_format, description="", song=None, report=l
     }
 
 
-def _run_sheet_pipeline(sheet_parts, description="", song=None, report=lambda stage: None):
+def _run_sheet_pipeline(sheet_parts, description="", song=None, report=lambda stage: None, mood=None):
     """Sheet music version of _run_pipeline: read the page -> imagine the
     artwork -> image generation. Raises ValueError with a message for the
     listener if any step fails."""
@@ -692,10 +743,10 @@ def _run_sheet_pipeline(sheet_parts, description="", song=None, report=lambda st
     del sheet_parts
 
     report("imagining")
-    gpt = _get_sheet_art_direction(sheet, description)
+    gpt = _get_sheet_art_direction(sheet, description, mood)
 
     report("generating")
-    artwork_png, image_warning = _generate_artwork_image({}, gpt, description)
+    artwork_png, image_warning = _generate_artwork_image({}, gpt, description, mood)
     if artwork_png is None:
         print(f"sheet music artwork failed: {image_warning}", flush=True)
         raise ValueError("The sheet music was read, but the artwork couldn't be generated. Please try again.")
@@ -720,9 +771,14 @@ def _run_sheet_pipeline(sheet_parts, description="", song=None, report=lambda st
 def _run_upload(upload, description, song, report=lambda stage: None, ticket=None):
     """Runs the right pipeline for what _read_upload returned. The contents
     are popped so the pipeline holds the only reference and can free them."""
+    mood = upload["mood"]
     if "sheet" in upload:
-        return _run_sheet_pipeline(upload.pop("sheet"), description, song, report)
-    return _run_pipeline(upload.pop("audio"), upload["format"], description, song, report, ticket)
+        result = _run_sheet_pipeline(upload.pop("sheet"), description, song, report, mood)
+    else:
+        result = _run_pipeline(upload.pop("audio"), upload["format"], description, song, report, ticket, mood)
+    result["analysis"]["chosen_mood"] = mood[0] if mood else ""
+    result["output"] = upload["output"]
+    return result
 
 
 # In-memory job store for background analyses. Fine for a single server
@@ -848,8 +904,15 @@ def _song_info(audio_bytes, filename):
 def _read_upload():
     """Returns (upload, description, song, error_message). upload is
     {"audio": bytes, "format": "mp3"} for a recording, or {"sheet": message
-    parts} for sheet music."""
+    parts} for sheet music, plus the chosen "mood" (None for none) and
+    "output"."""
     description = (request.form.get("description") or "").strip()[:MAX_DESCRIPTION_CHARS]
+
+    output = request.form.get("output", "")
+    options = {
+        "mood": _read_mood(),
+        "output": output if output in OUTPUTS else "image",
+    }
 
     def fail(message):
         return None, description, None, message
@@ -867,7 +930,7 @@ def _read_upload():
         # Photos are named things like IMG_2041, which isn't a song title.
         is_pdf = _extension(pages[0].filename) == "pdf"
         song = _song_info(b"", pages[0].filename) if is_pdf else None
-        return {"sheet": parts}, description, song, None
+        return {"sheet": parts, **options}, description, song, None
 
     if not recordings:
         return fail("Please choose a recording or sheet music.")
@@ -881,7 +944,7 @@ def _read_upload():
     if len(audio_bytes) > MAX_AUDIO_BYTES:
         return fail("That audio file is too large. Please keep it under 15 MB.")
     song = _song_info(audio_bytes, file.filename)
-    return {"audio": audio_bytes, "format": audio_format}, description, song, None
+    return {"audio": audio_bytes, "format": audio_format, **options}, description, song, None
 
 
 def _render_analyze(result=None, artwork_image=None, job_id=None, versions=None):
@@ -894,6 +957,8 @@ def _render_analyze(result=None, artwork_image=None, job_id=None, versions=None)
         artwork_svg=result.get("artwork_svg"),
         artwork_image=artwork_image,
         artwork_description=result.get("artwork_description"),
+        output=result.get("output", "image"),
+        moods=MOODS,
         warnings=result.get("warnings", []),
     )
 

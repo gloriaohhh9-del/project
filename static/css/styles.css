@@ -1427,6 +1427,106 @@ footer a {
   color: #e8e8f0;
 }
 
+.mood-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.mood-custom {
+  display: none;
+  margin-top: 0.75rem;
+}
+
+.music-choice:has(#mood-custom:checked) .mood-custom {
+  display: flex;
+}
+
+.output-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.mood-option,
+.output-option {
+  position: relative;
+  cursor: pointer;
+}
+
+/* Kept in place, only invisible, so keyboards and screen readers use them. */
+.mood-option input,
+.output-option input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.mood-option span,
+.output-option span {
+  display: block;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  color: #a0a0b8;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.mood-option span {
+  padding: 0.45rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+}
+
+.output-option span {
+  height: 100%;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.75rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.output-option strong {
+  display: block;
+  font-size: 0.95rem;
+  color: #e8e8f0;
+}
+
+.mood-option:hover span,
+.output-option:hover span {
+  border-color: rgba(167, 139, 250, 0.5);
+}
+
+.mood-option input:checked + span,
+.output-option input:checked + span {
+  border-color: #a78bfa;
+  background: rgba(167, 139, 250, 0.15);
+  color: #f0f0f5;
+}
+
+.mood-option input:focus-visible + span,
+.output-option input:focus-visible + span {
+  box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.35);
+}
+
+.output-hint {
+  margin: 0.6rem 0 0;
+}
+
+.make-video {
+  margin-top: 2rem;
+}
+
+.make-video summary {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #c9bcfb;
+  cursor: pointer;
+}
+
 .music-boxes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

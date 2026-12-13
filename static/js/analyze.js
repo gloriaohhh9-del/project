@@ -29,6 +29,7 @@
   const output = document.getElementById("analysis-output");
   const flashes = document.getElementById("flash-container");
 
+  const outputHint = document.getElementById("output-hint");
   const choiceError = document.getElementById("music-choice-error");
 
   // The two ways to add music. Choosing one clears the other.
@@ -64,6 +65,16 @@
       : files.length === 1 ? files[0].name : files.length + " pages chosen";
   }
 
+  const wantsVideo = () => form.elements.output.value === "video";
+
+  function describeOutput() {
+    outputHint.hidden = !wantsVideo();
+    outputHint.textContent = sheetBox.input.files.length
+      ? "Videos need sound, so you'll add a recording once the artwork is ready."
+      : "Starts by itself once the artwork is ready. It plays your song through once while recording, so keep this tab open.";
+    submitBtn.textContent = wantsVideo() ? "Analyze & Create Video" : "Analyze & Create Image";
+  }
+
   function clearBox(box) {
     box.input.value = "";
     refreshBox(box);
@@ -81,15 +92,30 @@
         boxes.forEach((other) => other !== box && clearBox(other));
       }
       refreshBox(box);
+      describeOutput();
     });
     box.clear.addEventListener("click", () => {
       clearBox(box);
+      describeOutput();
       box.input.focus();
     });
     ["dragenter", "dragover"].forEach((type) => box.input.addEventListener(type, () => box.el.classList.add("is-dragging")));
     ["dragleave", "drop"].forEach((type) => box.input.addEventListener(type, () => box.el.classList.remove("is-dragging")));
     refreshBox(box); // the browser may restore a choice after a reload
   });
+
+  // "Write your own" mood: shows its text box, which must then be filled in.
+  const customMood = document.getElementById("custom_mood");
+  const syncMood = () => { customMood.required = form.elements.mood.value === "custom"; };
+  form.querySelectorAll('input[name="mood"]').forEach((input) => input.addEventListener("change", syncMood));
+  // Clicks only: arrow keys also select options, and shouldn't jump away.
+  document.getElementById("mood-custom").addEventListener("click", (e) => e.detail && customMood.focus());
+  // Spaces alone don't count as a mood.
+  customMood.addEventListener("change", () => { customMood.value = customMood.value.trim(); });
+  syncMood();
+
+  form.querySelectorAll('input[name="output"]').forEach((input) => input.addEventListener("change", describeOutput));
+  describeOutput();
 
   function queuedText(ahead) {
     // ahead: tracks in line before this one (the first is being measured).
@@ -173,7 +199,7 @@
     }
   }
 
-  async function showResult(jobId) {
+  async function showResult(jobId, video) {
     const url = form.dataset.resultUrl.replace("JOB_ID", jobId);
     const res = await fetch(url);
     if (!res.ok) throw new Error("Couldn't load the result (" + res.status + ").");
@@ -200,7 +226,14 @@
     stopTimer();
     setStage("done");
     submitBtn.disabled = false;
-    output.scrollIntoView({ behavior: "smooth", block: "start" });
+    const videoPanel = video && document.getElementById("artwork-video");
+    if (videoPanel && window.AuraVideo) {
+      statusEl.textContent = "Artwork ready. Your video is next, below.";
+      videoPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+      window.AuraVideo.start();
+    } else {
+      output.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
   form.addEventListener("submit", async (event) => {
@@ -215,6 +248,7 @@
     }
     showChoiceError("");
 
+    const video = wantsVideo();
     stages = recording ? AUDIO_STAGES : SHEET_STAGES;
     submitBtn.disabled = true;
     output.innerHTML = "";
@@ -239,7 +273,7 @@
       uploadPercent.textContent = "";
       setStage(stages === AUDIO_STAGES ? "queued" : "reading");
       await poll(jobId);
-      await showResult(jobId);
+      await showResult(jobId, video);
     } catch (err) {
       fail(err.message);
     }

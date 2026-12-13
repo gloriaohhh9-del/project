@@ -69,6 +69,32 @@
           <span class="form-hint">Leads ChatGPT's interpretation: your story and imagery shape the artwork, while the music shapes its texture and energy.</span>
         </div>
 
+        <fieldset class="music-choice">
+          <legend>Mood of the artwork</legend>
+          <div class="mood-options">
+            <label class="mood-option"><input type="radio" name="mood" value="" checked><span>Match the music</span></label>
+            {% for id, mood in moods.items() %}
+              <label class="mood-option"><input type="radio" name="mood" value="{{ id }}"><span>{{ mood[0] }}</span></label>
+            {% endfor %}
+            <label class="mood-option"><input type="radio" name="mood" value="custom" id="mood-custom"><span>✎ Write your own</span></label>
+          </div>
+          <div class="form-group mood-custom">
+            <input type="text" id="custom_mood" name="custom_mood" maxlength="100" autocomplete="off"
+                   aria-label="Your own mood" placeholder="e.g. nostalgic but hopeful, like the last day of summer">
+          </div>
+        </fieldset>
+
+        <fieldset class="music-choice">
+          <legend>What to create</legend>
+          <div class="output-options">
+            <label class="output-option"><input type="radio" name="output" value="image" checked>
+              <span><strong>Image</strong> A still artwork</span></label>
+            <label class="output-option"><input type="radio" name="output" value="video">
+              <span><strong>Video</strong> The artwork, moving to your song</span></label>
+          </div>
+          <p class="form-hint output-hint" id="output-hint" aria-live="polite" hidden></p>
+        </fieldset>
+
         <button type="submit" class="btn-primary" id="analyze-submit">Analyze &amp; Generate Art</button>
       </form>
 
@@ -109,7 +135,7 @@
             {% for label, value in [
               ("Key", sheet.key_signature), ("Time signature", sheet.time_signature),
               ("Tempo marking", sheet.tempo_marking), ("Your description", analysis.description),
-              ("Mood", analysis.mood), ("Dynamics", sheet.dynamics | join(", ")),
+              ("Mood you chose", analysis.chosen_mood), ("Mood", analysis.mood), ("Dynamics", sheet.dynamics | join(", ")),
               ("Expression", sheet.expression_marks | join(", ")),
               ("Written for", sheet.instruments | join(", ")),
               ("Form", sheet.form), ("Character", sheet.character),
@@ -128,6 +154,9 @@
             <li><strong>Duration:</strong> {{ analysis.duration_sec }}s ({{ "Stereo" if analysis.is_stereo else "Mono" }})</li>
             {% if analysis.description %}
               <li><strong>Your description:</strong> {{ analysis.description }}</li>
+            {% endif %}
+            {% if analysis.chosen_mood %}
+              <li><strong>Mood you chose:</strong> {{ analysis.chosen_mood }}</li>
             {% endif %}
             <li><strong>Mood:</strong> {{ analysis.mood }}</li>
             <li><strong>Loudness:</strong> {{ (analysis.energy * 100) | round | int }}%</li>
@@ -210,6 +239,10 @@
           </section>
         {% endif %}
         {% if artwork_image or artwork_svg %}
+          {% if output != "video" %}
+            <details class="make-video">
+              <summary>Turn this artwork into a video</summary>
+          {% endif %}
           <section class="artwork-video" id="artwork-video">
             <div class="editor-header">
               <h2>Music video</h2>
@@ -281,6 +314,7 @@
               </div>
             {% endif %}
           </section>
+          {% if output != "video" %}</details>{% endif %}
         {% endif %}
         {% if artwork_description %}
           <p class="artwork-description">{{ artwork_description }}</p>
