@@ -735,7 +735,6 @@ window.AuraVideo = (function () {
     if (!panel || panel.dataset.ready) return;
     panel.dataset.ready = "1";
 
-    const songInput = document.getElementById("music_file");
     const fileRow = document.getElementById("video-file-row");
     const fileInput = document.getElementById("video-song-file");
     const muteBox = document.getElementById("video-mute");
@@ -756,8 +755,9 @@ window.AuraVideo = (function () {
     let resultUrl = null;
 
     // The song picked for analysis is reused when it's still in the form;
-    // otherwise (e.g. after a reload) the listener picks it again here.
-    fileRow.hidden = Boolean(songInput && songInput.files[0]);
+    // otherwise (after a reload, or when the artwork came from sheet music)
+    // the listener picks it here.
+    fileRow.hidden = Boolean(analyzedSong());
 
     function setStatus(kind, text) {
       statusBox.hidden = !text;
@@ -910,10 +910,15 @@ window.AuraVideo = (function () {
 
   const AI_SECONDS = 8;
 
+  // The recording in the Analyze form, if that's what was chosen there.
+  function analyzedSong() {
+    const input = document.getElementById("music_file");
+    return [...((input && input.files) || [])].find((file) => /\.(mp3|wav)$/i.test(file.name)) || null;
+  }
+
   function chosenSong() {
-    const analyzed = document.getElementById("music_file");
     const picked = document.getElementById("video-song-file");
-    return (analyzed && analyzed.files[0]) || (picked && picked.files[0]) || null;
+    return analyzedSong() || (picked && picked.files[0]) || null;
   }
 
   function countBeats(beat, from, to) {

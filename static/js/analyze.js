@@ -1,16 +1,19 @@
 // Analyze page: uploads the track in the background and shows live progress
-// (upload -> measuring -> listening -> generating -> loading -> done) instead
-// of a frozen page. Without JS, the form still posts normally.
+// instead of a frozen page. A recording is measured and listened to; sheet
+// music is read and imagined. Without JS, the form still posts normally.
 (function () {
   const form = document.getElementById("analyze-form");
   if (!form) return;
 
-  const STAGES = ["upload", "measuring", "listening", "generating", "loading", "done"];
+  const AUDIO_STAGES = ["upload", "measuring", "listening", "generating", "loading", "done"];
+  const SHEET_STAGES = ["upload", "reading", "imagining", "generating", "loading", "done"];
   const STATUS_TEXT = {
-    upload: "Uploading your track…",
+    upload: "Uploading your music…",
     queued: "Getting ready…",
     measuring: "Measuring the audio…",
     listening: "ChatGPT is listening to your track…",
+    reading: "Reading your sheet music…",
+    imagining: "Imagining how it sounds…",
     generating: "Generating your artwork…",
     loading: "Loading the image…",
     done: "Completed",
@@ -26,7 +29,32 @@
   const output = document.getElementById("analysis-output");
   const flashes = document.getElementById("flash-container");
 
+  const fileInput = document.getElementById("music_file");
+  const fileHint = document.getElementById("music-file-hint");
+  const defaultHint = fileHint.textContent;
+
   let timer = null;
+  let stages = AUDIO_STAGES;
+
+  const isAudio = (file) => /\.(mp3|wav)$/i.test(file.name);
+
+  // Says what AURA will do with the chosen file.
+  function describeChoice() {
+    const files = [...fileInput.files];
+    if (!files.length) {
+      fileHint.textContent = defaultHint;
+    } else if (files.every(isAudio)) {
+      fileHint.textContent = files.length > 1
+        ? "Please choose one recording at a time."
+        : "🎵 Recording: AURA will listen to it.";
+    } else if (files.some(isAudio)) {
+      fileHint.textContent = "Please choose either a recording or sheet music, not both.";
+    } else {
+      fileHint.textContent = "🎼 Sheet music" + (files.length > 1 ? " (" + files.length + " pages)" : "") + ": AURA will read it.";
+    }
+  }
+  fileInput.addEventListener("change", describeChoice);
+  describeChoice();
 
   function queuedText(ahead) {
     // ahead: tracks in line before this one (the first is being measured).
@@ -39,9 +67,10 @@
   function setStage(stage, ahead) {
     // "queued" is the wait before the server starts measuring this track.
     const shown = stage === "queued" ? "measuring" : stage;
-    const current = STAGES.indexOf(shown);
+    const current = stages.indexOf(shown);
     panel.querySelectorAll(".progress-steps li").forEach((li) => {
-      const i = STAGES.indexOf(li.dataset.stage);
+      const i = stages.indexOf(li.dataset.stage);
+      li.hidden = i < 0;
       li.classList.toggle("is-done", i < current || shown === "done");
       li.classList.toggle("is-active", i === current && shown !== "done");
     });
@@ -88,6 +117,7 @@
       xhr.onload = () => {
         const body = xhr.response || {};
         if (xhr.status === 202 && body.job_id) resolve(body.job_id);
+        else if (xhr.status === 413) reject(new Error("That's too large to upload. Keep recordings under 15 MB and sheet music under 12 MB."));
         else reject(new Error(body.error || "Upload failed (" + xhr.status + ")."));
       };
       xhr.onerror = () => reject(new Error("Upload failed — check your connection."));
@@ -142,6 +172,7 @@
     event.preventDefault();
     if (!form.reportValidity()) return;
 
+    stages = [...fileInput.files].some(isAudio) ? AUDIO_STAGES : SHEET_STAGES;
     submitBtn.disabled = true;
     output.innerHTML = "";
     flashes.innerHTML = "";
@@ -156,7 +187,7 @@
     try {
       const jobId = await upload(new FormData(form));
       uploadPercent.textContent = "";
-      setStage("queued");
+      setStage(stages === AUDIO_STAGES ? "queued" : "reading");
       await poll(jobId);
       await showResult(jobId);
     } catch (err) {

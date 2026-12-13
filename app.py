@@ -23,6 +23,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import store
 from art_generator import generate_svg
 from audio_analysis import analyze_audio
+from sheet_music import IMAGE_EXTENSIONS, SHEET_MODEL, SheetMusicError, describe_sheet, prepare_sheet, read_sheet
 from video_generator import generate_video, parse_music
 
 load_dotenv()
@@ -34,7 +35,9 @@ app.config["SESSION_COOKIE_SECURE"] = os.environ.get("SESSION_COOKIE_SECURE") ==
 # Browsers don't send the login cookie with form posts from other sites, so
 # another page can't like, comment, or delete on a signed-in user's behalf.
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["MAX_CONTENT_LENGTH"] = 15 * 1024 * 1024  # 15 MB upload limit
+MAX_AUDIO_BYTES = 15 * 1024 * 1024
+# A little over the file limit, for the rest of the form.
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 
 
 @app.url_defaults
@@ -56,7 +59,9 @@ def _static_version(endpoint, values):
 FIREBASE_WEB_API_KEY = os.environ.get("FIREBASE_WEB_API_KEY", "").strip()
 MAX_NICKNAME_CHARS = 40
 
+# The Analyze page takes one piece of music, as a recording or as sheet music.
 ALLOWED_AUDIO_EXTENSIONS = {"mp3", "wav"}
+ALLOWED_SHEET_EXTENSIONS = {"pdf"} | IMAGE_EXTENSIONS
 
 # OpenAI models. Sunburst is the quality-first image model; IMAGE_QUALITY
 # trades speed and cost for detail (low, medium, high, xhigh, max) and can be
@@ -67,8 +72,8 @@ IMAGE_QUALITY = os.environ.get("IMAGE_QUALITY", "high")
 openai_client = OpenAI() if os.environ.get("OPENAI_API_KEY") else None
 
 
-def allowed_audio_file(filename):
-    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_AUDIO_EXTENSIONS
+def _extension(filename):
+    return filename.rsplit(".", 1)[1].lower() if "." in filename else ""
 
 
 def login_required(view):
@@ -353,6 +358,29 @@ ANALYSIS_SYSTEM_PROMPT = (
     "for an image model)."
 )
 
+# Used instead when the music arrives as sheet music: there's nothing to
+# listen to, so GPT imagines the sound from what was read off the page.
+SHEET_SYSTEM_PROMPT = (
+    "You are a painter with synesthesia: when you read a score, you hear it "
+    "in your head, and what you hear, you see. From the notes below about a "
+    "piece's sheet music, imagine it being played and describe the artwork it "
+    "becomes. Let the writing lead -- its contour, density, register, "
+    "dynamics, and expression marks should decide the artwork's movement, "
+    "weight, and contrast. Favor organic, living qualities and textures with "
+    "a natural or handmade feel. The artwork is always fully abstract: color "
+    "fields, gestures, marks, shapes, layers, and textures -- never "
+    "recognizable objects, figures, or scenes, and never staves, notation, "
+    "or lettering. Never mention keys, tempo terms, or music theory in the "
+    "art direction.\n\n"
+    "The listener may also describe the piece in their own words. When they "
+    "do, let their story, imagery, and feeling shape the mood and palette, "
+    "carried over as abstract form rather than illustrated.\n\n"
+    "Respond with ONLY a JSON object with these fields: mood (a short phrase "
+    "in your own words), color_palette (array of 3-6 hex color strings), and "
+    "art_prompt (a rich, sensory description of the abstract artwork, a short "
+    "paragraph, written for an image model)."
+)
+
 IMAGE_STYLE_SUFFIX = (
     " Purely abstract, non-representational art: no recognizable objects, "
     "figures, faces, animals, landscapes, or scenes, and no photorealism. "
@@ -425,6 +453,32 @@ def _get_gpt_analysis(audio_bytes, audio_format, dsp, description=""):
         return _parse_json_response(completion.choices[0].message.content), None
     except Exception as exc:  # noqa: BLE001 - degrade gracefully, DSP art still works
         return {}, f"GPT mood/instrument analysis failed ({exc}); showing DSP-only art."
+
+
+def _get_sheet_art_direction(sheet, description=""):
+    """Mood, palette, and art direction imagined from the notes read off the
+    page. Raises ValueError on failure: without audio measurements there's no
+    procedural artwork to fall back on."""
+    user_text = f"Notes read from the sheet music:\n{describe_sheet(sheet)}"
+    if description:
+        user_text += f"\n\nThe listener describes this piece: {description}"
+    try:
+        completion = openai_client.chat.completions.create(
+            model=SHEET_MODEL,
+            response_format={"type": "json_object"},
+            messages=[
+                {"role": "system", "content": SHEET_SYSTEM_PROMPT},
+                {"role": "user", "content": user_text},
+            ],
+            timeout=120,
+        )
+        gpt = _parse_json_response(completion.choices[0].message.content)
+        if not gpt.get("art_prompt"):
+            raise ValueError("no art direction returned")
+        return gpt
+    except Exception as exc:  # noqa: BLE001 - reported to the listener
+        print(f"sheet music art direction failed: {exc}", flush=True)
+        raise ValueError("Couldn't turn the sheet music into an artwork idea. Please try again.") from exc
 
 
 def _build_image_prompt(dsp, gpt, description=""):
@@ -629,6 +683,48 @@ def _run_pipeline(audio_bytes, audio_format, description="", song=None, report=l
     }
 
 
+def _run_sheet_pipeline(sheet_parts, description="", song=None, report=lambda stage: None):
+    """Sheet music version of _run_pipeline: read the page -> imagine the
+    artwork -> image generation. Raises ValueError with a message for the
+    listener if any step fails."""
+    report("reading")
+    sheet = read_sheet(openai_client, sheet_parts)
+    del sheet_parts
+
+    report("imagining")
+    gpt = _get_sheet_art_direction(sheet, description)
+
+    report("generating")
+    artwork_png, image_warning = _generate_artwork_image({}, gpt, description)
+    if artwork_png is None:
+        print(f"sheet music artwork failed: {image_warning}", flush=True)
+        raise ValueError("The sheet music was read, but the artwork couldn't be generated. Please try again.")
+
+    return {
+        "analysis": {
+            "sheet": sheet,
+            "key": sheet["key_signature"],
+            "mood": str(gpt.get("mood") or "unknown"),
+            "dominant_instruments": sheet["instruments"],
+            "description": description,
+            "song_title": sheet["title"][:MAX_SONG_FIELD_CHARS] or (song or {}).get("title", ""),
+            "song_artist": sheet["composer"][:MAX_SONG_FIELD_CHARS],
+        },
+        "artwork_png": artwork_png,
+        "artwork_svg": None,
+        "artwork_description": gpt["art_prompt"],
+        "warnings": [],
+    }
+
+
+def _run_upload(upload, description, song, report=lambda stage: None, ticket=None):
+    """Runs the right pipeline for what _read_upload returned. The contents
+    are popped so the pipeline holds the only reference and can free them."""
+    if "sheet" in upload:
+        return _run_sheet_pipeline(upload.pop("sheet"), description, song, report)
+    return _run_pipeline(upload.pop("audio"), upload["format"], description, song, report, ticket)
+
+
 # In-memory job store for background analyses. Fine for a single server
 # process (see render.yaml); a multi-worker deployment would need Redis or
 # the database instead. A job is kept until it has gone unused for
@@ -638,7 +734,7 @@ JOB_TTL_SEC = 60 * 60
 # uploads get a friendly "busy, try again shortly" instead of piling up
 # until the server runs out of memory and restarts (losing everyone's work).
 MAX_ACTIVE_JOBS = int(os.environ.get("MAX_ACTIVE_JOBS", "5"))
-ACTIVE_STAGES = {"queued", "measuring", "listening", "generating"}
+ACTIVE_STAGES = {"queued", "measuring", "listening", "reading", "imagining", "generating"}
 _jobs = {}
 _jobs_lock = threading.Lock()
 
@@ -705,15 +801,13 @@ def _get_job_or_404(job_id):
     return job
 
 
-def _run_job(job_id, upload, audio_format, description, song):
-    """upload is {"audio": bytes}; the bytes are handed to the pipeline as
-    its only reference so they can be freed partway through."""
+def _run_job(job_id, upload, description, song):
     def report(stage):
         with _jobs_lock:
             _jobs[job_id]["stage"] = stage
 
     try:
-        result = _run_pipeline(upload.pop("audio"), audio_format, description, song, report, ticket=job_id)
+        result = _run_upload(upload, description, song, report, ticket=job_id)
         # Each edit appends a version; version 0 is the original artwork.
         artwork_png = result.pop("artwork_png")
         versions = [_store_version(job_id, artwork_png, "Original")] if artwork_png else []
@@ -752,16 +846,39 @@ def _song_info(audio_bytes, filename):
 
 
 def _read_upload():
-    """Returns (audio_bytes, audio_format, description, song, error_message)."""
+    """Returns (upload, description, song, error_message). upload is
+    {"audio": bytes, "format": "mp3"} for a recording, or {"sheet": message
+    parts} for sheet music."""
     description = (request.form.get("description") or "").strip()[:MAX_DESCRIPTION_CHARS]
-    file = request.files.get("music_file")
-    if not file or file.filename == "":
-        return None, None, description, None, "Please choose an audio file."
-    if not allowed_audio_file(file.filename):
-        return None, None, description, None, "Only .mp3 and .wav files are supported."
-    audio_bytes = file.read()
-    song = _song_info(audio_bytes, file.filename)
-    return audio_bytes, file.filename.rsplit(".", 1)[1].lower(), description, song, None
+
+    def fail(message):
+        return None, description, None, message
+
+    files = [f for f in request.files.getlist("music_file") if f and f.filename]
+    if not files:
+        return fail("Please choose a music file.")
+    extensions = {_extension(f.filename) for f in files}
+    if not extensions <= ALLOWED_AUDIO_EXTENSIONS | ALLOWED_SHEET_EXTENSIONS:
+        return fail("Please use a recording (.mp3 or .wav) or sheet music (PDF, .png, .jpg, or .webp).")
+
+    if extensions <= ALLOWED_SHEET_EXTENSIONS:
+        try:
+            parts = prepare_sheet(files)
+        except SheetMusicError as exc:
+            return fail(str(exc))
+        # Photos are named things like IMG_2041, which isn't a song title.
+        song = _song_info(b"", files[0].filename) if extensions == {"pdf"} else None
+        return {"sheet": parts}, description, song, None
+
+    if extensions & ALLOWED_SHEET_EXTENSIONS:
+        return fail("Please choose either a recording or sheet music, not both.")
+    if len(files) > 1:
+        return fail("Please choose one recording at a time.")
+    audio_bytes = files[0].read(MAX_AUDIO_BYTES + 1)
+    if len(audio_bytes) > MAX_AUDIO_BYTES:
+        return fail("That audio file is too large. Please keep it under 15 MB.")
+    song = _song_info(audio_bytes, files[0].filename)
+    return {"audio": audio_bytes, "format": extensions.pop()}, description, song, None
 
 
 def _render_analyze(result=None, artwork_image=None, job_id=None, versions=None):
@@ -798,12 +915,12 @@ def analyze():
         return _render_analyze()
 
     # Plain form POST: only reached when JavaScript is off, so run inline.
-    audio_bytes, audio_format, description, song, error = _read_upload()
+    upload, description, song, error = _read_upload()
     if error:
         flash(error, "error")
         return _render_analyze()
     try:
-        result = _run_pipeline(audio_bytes, audio_format, description, song)
+        result = _run_upload(upload, description, song)
     except ValueError as exc:
         flash(str(exc), "error")
         return _render_analyze()
@@ -816,7 +933,7 @@ def analyze():
 @app.route("/analyze/start", methods=["POST"])
 @login_required
 def analyze_start():
-    audio_bytes, audio_format, description, song, error = _read_upload()
+    upload, description, song, error = _read_upload()
     if error:
         return jsonify(error=error), 400
 
@@ -831,15 +948,13 @@ def analyze_start():
         now = time.time()
         _jobs[job_id] = {
             "user_id": session["user_id"],
-            "stage": "queued",
+            "stage": "reading" if "sheet" in upload else "queued",
             "created": now,
             "touched": now,
             "result": None,
             "error": None,
         }
-    threading.Thread(
-        target=_run_job, args=(job_id, {"audio": audio_bytes}, audio_format, description, song), daemon=True
-    ).start()
+    threading.Thread(target=_run_job, args=(job_id, upload, description, song), daemon=True).start()
     return jsonify(job_id=job_id), 202
 
 

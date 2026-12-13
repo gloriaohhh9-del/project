@@ -25,9 +25,9 @@
     <div class="analyze-card">
       <h1>Analyze a Track</h1>
       <p class="auth-subtitle">
-        Upload a song. AURA measures tempo, energy, rhythm, and key directly from
-        the audio, asks ChatGPT to read its mood and instrumentation, then turns
-        both into a piece of generative art.
+        Upload a recording or sheet music. AURA listens to the sound or reads the
+        score, finds its mood and character, and turns it into a piece of
+        generative art.
       </p>
 
       <form class="auth-form" id="analyze-form" method="post" enctype="multipart/form-data"
@@ -35,14 +35,19 @@
             data-status-url="{{ url_for('analyze_status', job_id='JOB_ID') }}"
             data-result-url="{{ url_for('analyze', job='JOB_ID') }}">
         <div class="form-group">
-          <label for="music_file">Music file (.mp3 or .wav)</label>
+          <label for="music_file">Music file</label>
           <input
             type="file"
             id="music_file"
             name="music_file"
-            accept=".mp3,.wav,audio/mpeg,audio/wav"
+            accept=".mp3,.wav,.pdf,.png,.jpg,.jpeg,.webp,audio/mpeg,audio/wav,application/pdf,image/png,image/jpeg,image/webp"
+            aria-describedby="music-file-hint"
+            multiple
             required
           >
+          <span class="form-hint" id="music-file-hint" aria-live="polite">
+            Use whichever you have: a recording (.mp3 or .wav), or sheet music (a PDF, or up to 8 photos of the pages).
+          </span>
         </div>
 
         <div class="form-group">
@@ -54,7 +59,7 @@
             maxlength="1000"
             placeholder="What does it mean to you, or what do you see when you hear it? e.g. a late drive home after a breakup, city lights blurring in the rain"
           ></textarea>
-          <span class="form-hint">Leads ChatGPT's interpretation: your story and imagery shape the artwork, while the sound shapes its texture and energy.</span>
+          <span class="form-hint">Leads ChatGPT's interpretation: your story and imagery shape the artwork, while the music shapes its texture and energy.</span>
         </div>
 
         <button type="submit" class="btn-primary" id="analyze-submit">Analyze &amp; Generate Art</button>
@@ -66,9 +71,11 @@
           <span class="progress-elapsed" id="progress-elapsed"></span>
         </div>
         <ol class="progress-steps">
-          <li data-stage="upload">Uploading track <span class="step-detail" id="upload-percent"></span></li>
+          <li data-stage="upload">Uploading music <span class="step-detail" id="upload-percent"></span></li>
           <li data-stage="measuring">Measuring tempo, key &amp; energy</li>
           <li data-stage="listening">ChatGPT is listening</li>
+          <li data-stage="reading" hidden>Reading the sheet music</li>
+          <li data-stage="imagining" hidden>Imagining how it sounds</li>
           <li data-stage="generating">Generating artwork</li>
           <li data-stage="loading">Loading image</li>
           <li data-stage="done">Completed</li>
@@ -89,6 +96,25 @@
             </p>
           {% endif %}
           <h2>Analysis</h2>
+          {% if analysis.sheet %}
+          {% set sheet = analysis.sheet %}
+          <ul class="analysis-list">
+            {% for label, value in [
+              ("Key", sheet.key_signature), ("Time signature", sheet.time_signature),
+              ("Tempo marking", sheet.tempo_marking), ("Your description", analysis.description),
+              ("Mood", analysis.mood), ("Dynamics", sheet.dynamics | join(", ")),
+              ("Expression", sheet.expression_marks | join(", ")),
+              ("Written for", sheet.instruments | join(", ")),
+              ("Form", sheet.form), ("Character", sheet.character),
+            ] if value %}
+              <li><strong>{{ label }}:</strong> {{ value }}</li>
+            {% endfor %}
+          </ul>
+          <p class="analysis-footnote">
+            These details are ChatGPT's reading of your sheet music, so check them against the
+            score if they matter. The mood is its interpretation{% if analysis.description %}, guided by your description{% endif %}.
+          </p>
+          {% else %}
           <ul class="analysis-list">
             <li><strong>Tempo:</strong> {{ analysis.tempo_bpm }} BPM</li>
             <li><strong>Key:</strong> {{ analysis.key }}</li>
@@ -114,6 +140,7 @@
             position are all measured directly from the audio signal. Mood and instrumentation
             are ChatGPT's interpretation{% if analysis.description %}, guided by your description{% endif %}.
           </p>
+          {% endif %}
         </div>
 
         <div class="artwork-frame" id="artwork-frame">
@@ -187,7 +214,7 @@
             </p>
 
             <div class="form-group" id="video-file-row" hidden>
-              <label for="video-song-file">Song file</label>
+              <label for="video-song-file">{% if analysis.sheet %}Recording to use as the soundtrack{% else %}Song file{% endif %}</label>
               <input type="file" id="video-song-file" accept=".mp3,.wav,audio/mpeg,audio/wav">
             </div>
 

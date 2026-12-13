@@ -995,6 +995,15 @@ footer a {
   color: #e8e8f0;
 }
 
+/* Without this, file inputs keep their wide default size and push the page
+   off the side of a phone. */
+.form-group input,
+.form-group textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
 .form-group input {
   padding: 0.75rem 1rem;
   border: 1px solid rgba(255, 255, 255, 0.1);
